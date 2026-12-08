@@ -214,7 +214,18 @@ bool fs::getXYZ(int* pX, int* pY, int* pZ)
 	string processdata = p->output();
 	size_t pos = processdata.find("Result is XYZ: ");
 	if (pos == processdata.npos) {
-		fs_log("getXYZ: kein \"Result is XYZ\" in der Ausgabe");
+		size_t f = processdata.find("Spot read failed");
+		if (f != processdata.npos) {
+			// Grund plus Folgezeile, z. B. "... wrong position (Ambient filter should be removed)"
+			size_t e = processdata.find('\n', f);
+			size_t e2 = (e == processdata.npos) ? e : processdata.find('\n', e + 1);
+			string reason = processdata.substr(f, e2 == processdata.npos ? string::npos : e2 - f);
+			for (auto& c : reason) if (c == '\n' || c == '\r') c = ' ';
+			fs_log("getXYZ: spotread meldet: %s", reason.c_str());
+		}
+		else {
+			fs_log("getXYZ: kein \"Result is XYZ\" in der Ausgabe");
+		}
 		return fail(DC_ERROR_SHORT_READ);
 	}
 
@@ -248,10 +259,19 @@ void fs::shutdown()
 		return;
 	}
 
-	for (int i = 0; i < 3; i++) {
-		p->writeInput("q");
+	// spotread (3.5.0, getestet mit i1d3) fragt nach dem ersten q noch einmal nach
+	// ("Hit Esc or Q to give up") und liest diese Antwort zeilenweise; vorher
+	// gepufferte Zeichen verwirft es. Darum: q, auf die Nachfrage warten, dann "q\n".
+	p->clearOutput();
+	p->writeInput("q");
+	bool exited = p->waitForExit(300);
+	if (!exited) {
+		p->waitForOutput("give up", 3);
+		for (int i = 0; i < 3 && !exited; i++) {
+			p->writeInput("q\n");
+			exited = p->waitForExit(1500);
+		}
 	}
-	bool exited = p->waitForExit(3000);
 	fs_log("shutdown: spotread %s", exited ? "beendet" : "reagiert nicht, wird hart beendet");
 
 	delete p;

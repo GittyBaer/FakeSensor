@@ -1,7 +1,7 @@
 // fake-spotread: ahmt die Ausgaben von ArgyllCMS spotread nach, damit sich
 // dcxmtr.dll ohne Sensor testen laesst.
 //   Leertaste/andere Taste -> eine "Messung" (Werte steigen pro Messung)
-//   q, Q, ESC oder EOF     -> Ende
+//   q, Q, ESC              -> Nachfrage wie spotread, zweites q -> Ende; EOF -> Ende
 // Option -black: liefert Y = 0 (fuer den zeroFix-Test)
 #include <stdio.h>
 #include <string.h>
@@ -28,8 +28,17 @@ int main(int argc, char** argv)
 	int n = 0;
 	for (;;) {
 		int c = getchar();
-		if (c == EOF || c == 'q' || c == 'Q' || c == 27)
+		if (c == EOF)
 			break;
+		if (c == 'q' || c == 'Q' || c == 27) {
+			// wie spotread: nach dem ersten q noch einmal nachfragen
+			printf("\n\nSpot read stopped at user request!\nHit Esc or Q to give up, any other key to retry:");
+			int c2 = getchar();
+			if (c2 == EOF || c2 == 'q' || c2 == 'Q' || c2 == 27)
+				break;
+			printf("%s", prompt);
+			continue;
+		}
 		n++;
 		double y = black ? 0.0 : 100.0 + n * 0.001;
 		printf("\n Result is XYZ: %f %f %f, D50 Lab: 100.000000 0.000000 0.000000\n",
