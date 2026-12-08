@@ -8,6 +8,8 @@ static Process *p = NULL;
 static int delay = 0;
 static bool zeroFix = false;
 static unsigned int g_lastError = fs::ERR_OK;
+static unsigned char g_systemError = 0;
+static unsigned int g_startError = fs::DC_ERROR_TIMEOUT; // Grund, falls startProcess() scheitert
 static recursive_mutex g_apiMutex;   // Autocal kann aus verschiedenen Threads aufrufen
 
 // Umgebung fuer spotread: die des Elternprozesses, ergaenzt bzw. ueberschrieben
@@ -58,11 +60,13 @@ static string buildEnvironment(const string& extra)
 static bool fail(unsigned int err)
 {
 	g_lastError = err;
+	g_systemError = 0;
 	return false;
 }
 
 static bool startProcess()
 {
+	g_startError = fs::DC_ERROR_TIMEOUT;
 	string ini = fs_iniPath();
 	char command[1024] = { 0 }, environment[1024] = { 0 };
 	bool debug, calibration;
@@ -77,6 +81,7 @@ static bool startProcess()
 		ini.c_str(), command, delay, zeroFix, debug, calibration);
 	if (!command[0]) {
 		fs_log("kein command in der ini");
+		g_startError = fs::DC_ERROR_TRANSMISSION_ERROR;
 		return false;
 	}
 	string env = buildEnvironment(environment);
@@ -85,6 +90,7 @@ static bool startProcess()
 	if(calibration) {
 		p = new Process(cmd + " -O", env, debug);
 		if(!p->start()) {
+		g_startError = fs::DC_ERROR_TRANSMISSION_ERROR;
 			delete p;
 			p = NULL;
 			return false;
@@ -148,6 +154,7 @@ static bool startProcess()
 
 	p = new Process(cmd, env, debug);
 	if (!p->start()) {
+		g_startError = fs::DC_ERROR_TRANSMISSION_ERROR;
 		delete p;
 		p = NULL;
 		return false;
@@ -166,8 +173,9 @@ bool fs::startup(unsigned short usbPid)
 	lock_guard<recursive_mutex> lock(g_apiMutex);
 	// Nur einmal starten: laeuft spotread schon, wiederverwenden
 	if (p && p->running()) {
+		// Wie das Original: zweites Startup liefert 1 und die Warnung ALREADY_INITIALIZED
 		fs_log("startup(pid=%u): spotread laeuft bereits, wiederverwendet", usbPid);
-		g_lastError = ERR_OK;
+		setError(DC_WARNING_ALREADY_INITIALIZED);
 		return true;
 	}
 	if (p) {
@@ -177,10 +185,10 @@ bool fs::startup(unsigned short usbPid)
 	}
 	if (!startProcess()) {
 		fs_log("startup(pid=%u): FEHLER beim Start von spotread", usbPid);
-		return fail(ERR_START_FAILED);
+		return fail(g_startError);
 	}
 	fs_log("startup(pid=%u): spotread bereit", usbPid);
-	g_lastError = ERR_OK;
+	setError(ERR_OK);
 	return true;
 }
 
@@ -189,7 +197,7 @@ bool fs::getXYZ(int* pX, int* pY, int* pZ)
 	lock_guard<recursive_mutex> lock(g_apiMutex);
 	if (!p || !p->running()) {
 		fs_log("getXYZ: spotread laeuft nicht");
-		return fail(ERR_NOT_STARTED);
+		return fail(DC_ERROR_NOT_INITIALIZED);
 	}
 
 	if(delay) {
@@ -200,20 +208,20 @@ bool fs::getXYZ(int* pX, int* pY, int* pZ)
 	p->writeInput(" ");
 	if(!p->waitForOutput("Hit ESC or Q to exit", 60)) {
 		fs_log("getXYZ: keine Bereitmeldung nach der Messung");
-		return fail(ERR_MEASURE_FAILED);
+		return fail(DC_ERROR_TIMEOUT);
 	}
 
 	string processdata = p->output();
 	size_t pos = processdata.find("Result is XYZ: ");
 	if (pos == processdata.npos) {
 		fs_log("getXYZ: kein \"Result is XYZ\" in der Ausgabe");
-		return fail(ERR_MEASURE_FAILED);
+		return fail(DC_ERROR_SHORT_READ);
 	}
 
 	double x, y, z;
 	if (sscanf(processdata.c_str() + pos + 15, "%lf %lf %lf", &x, &y, &z) != 3) {
 		fs_log("getXYZ: XYZ nicht lesbar");
-		return fail(ERR_MEASURE_FAILED);
+		return fail(DC_ERROR_SHORT_READ);
 	}
 	int ix = static_cast<int>(lround(x * 1000.0));
 	int iy = static_cast<int>(lround(y * 1000.0));
@@ -228,7 +236,7 @@ bool fs::getXYZ(int* pX, int* pY, int* pZ)
 	if (pY) *pY = iy;
 	if (pZ) *pZ = iz;
 	fs_log("getXYZ: X=%.6f Y=%.6f Z=%.6f -> %d %d %d", x, y, z, ix, iy, iz);
-	g_lastError = ERR_OK;
+	setError(ERR_OK);
 	return true;
 }
 
@@ -250,9 +258,23 @@ void fs::shutdown()
 	p = NULL;
 }
 
-unsigned int fs::lastError()
+unsigned int fs::lastError(unsigned char* systemError)
 {
+	if (systemError)
+		*systemError = g_systemError;
 	return g_lastError;
+}
+
+void fs::setError(unsigned int err, unsigned char systemError)
+{
+	g_lastError = err;
+	g_systemError = systemError;
+}
+
+bool fs::isStarted()
+{
+	lock_guard<recursive_mutex> lock(g_apiMutex);
+	return p && p->running();
 }
 
 void fs::killChild()
@@ -294,9 +316,7 @@ void DC_Shutdown()
 
 unsigned int DC_GetDetailedError(char* error)
 {
-	if (error)
-		*error = 0;
-	return fs::lastError();
+	return fs::lastError(reinterpret_cast<unsigned char*>(error));
 }
 
 bool DC_ReadAmbientLightLevel(unsigned short* pLux)

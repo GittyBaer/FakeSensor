@@ -138,6 +138,9 @@ static class Program
             var v = (DC_VendorData_S)Marshal.PtrToStructure(pVendor, typeof(DC_VendorData_S));
             Console.WriteLine("    Vendor: DLL 0x{0:X4}, HW 0x{1:X4}, SN \"{2}\"", v.DLLVersion, v.HardwareVersion, v.SerialNumber);
             Check(SpyderIF.DCX_Startup(pVendor, DCX_PID_SPYDERX) == 1, "DCX_Startup erneut (Wiederverwendung)");
+            byte se0 = 0xFF;
+            uint w = SpyderIF.DCX_GetDetailedError(ref se0);
+            Check(w == 0x20001, "Warnung nach zweitem Startup = 0x" + w.ToString("X") + " (erwartet 0x20001 ALREADY_INITIALIZED)");
             Check(SpyderIF.DCX_Authorize(pKey) == 1, "DCX_Authorize");
             Check(SpyderIF.DCX_UseCalibration(0) == 1, "DCX_UseCalibration(0)");
 
@@ -161,7 +164,7 @@ static class Program
             Check(true, "DCX_Shutdown");
             Check(SpyderIF.DCX_GetXYZ(ref x, ref y, ref z) == 0, "GetXYZ nach Shutdown liefert 0");
             err = SpyderIF.DCX_GetDetailedError(ref sysErr);
-            Check(err != 0, "GetDetailedError nach Fehlmessung = 0x" + err.ToString("X"));
+            Check(err == 0x10001, "GetDetailedError nach Fehlmessung = 0x" + err.ToString("X") + " (erwartet 0x10001 NOT_INITIALIZED)");
         }
         finally
         {

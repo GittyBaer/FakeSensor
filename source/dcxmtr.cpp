@@ -23,45 +23,74 @@ static_assert(sizeof(DC_VendorData_S) == 14, "DC_VendorData_S muss 14 Byte gross
 
 #define DCX_API extern "C" __declspec(dllexport)
 
+// Fehlerverhalten wie im Original dcxmtr.dll (Datacolor), siehe dccmtr.h
+
 DCX_API uint8_t __stdcall DCX_Startup(DC_VendorData_S* pVendorData, uint16_t usbPid)
 {
 	fs_log("DCX_Startup(pVendorData=%p, usbPid=%u)", (void*)pVendorData, usbPid);
+	if (!pVendorData) {
+		fs::setError(fs::DC_ERROR_INVALID_PARAMETER, 1);   // Original setzt systemError = 1
+		fs_log("DCX_Startup -> 0 (pVendorData NULL)");
+		return 0;
+	}
 	bool ok = fs::startup(usbPid);
-	if (ok && pVendorData) {
+	if (ok) {
 		pVendorData->DLLVersion = 0x0100;
 		pVendorData->HardwareVersion = 0x0100;
 		memset(pVendorData->SerialNumber, 0, sizeof(pVendorData->SerialNumber));
 		memcpy(pVendorData->SerialNumber, "FAKE0001", 8);
 	}
-	fs_log("DCX_Startup -> %d", ok);
+	fs_log("DCX_Startup -> %d (Fehler 0x%X)", ok, fs::lastError());
 	return ok ? 1 : 0;
 }
 
 DCX_API uint8_t __stdcall DCX_Authorize(const char* keycode)
 {
 	// KeyCode nicht ins Log schreiben (Lizenzschluessel von JVC/Datacolor)
+	if (!fs::isStarted()) {
+		fs::setError(fs::DC_ERROR_NOT_INITIALIZED);
+		fs_log("DCX_Authorize -> 0 (nicht gestartet)");
+		return 0;
+	}
+	fs::setError(fs::ERR_OK);
 	fs_log("DCX_Authorize(keycode=%s) -> 1", keycode ? "<gesetzt>" : "NULL");
 	return 1;
 }
 
 DCX_API uint8_t __stdcall DCX_UseCalibration(uint64_t type)
 {
-	// 0 GENERAL, 1 STANDARD_LED, 2 WIDE_LED, 3 GB_LED. Die Spektralkorrektur
-	// passiert in spotread (-X datei.ccss), der Wert wird nur protokolliert.
+	// Autocal deklariert ulong (8 Byte), das Original raeumt nur 4 Byte ab (ret 4).
+	// Wir raeumen 8 Byte, passend zum Aufrufer. Bedeutung: 0 GENERAL, 1 STANDARD_LED,
+	// 2 WIDE_LED, 3 GB_LED. Die Spektralkorrektur macht spotread (-X datei.ccss).
+	if (!fs::isStarted()) {
+		fs::setError(fs::DC_ERROR_NOT_INITIALIZED);
+		fs_log("DCX_UseCalibration(type=%llu) -> 0 (nicht gestartet)", (unsigned long long)type);
+		return 0;
+	}
 	fs_log("DCX_UseCalibration(type=%llu) -> 1", (unsigned long long)type);
 	return 1;
 }
 
 DCX_API uint8_t __stdcall DCX_GetXYZ(int32_t* pX, int32_t* pY, int32_t* pZ)
 {
+	if (!fs::isStarted()) {
+		fs::setError(fs::DC_ERROR_NOT_INITIALIZED);
+		fs_log("DCX_GetXYZ -> 0 (nicht gestartet)");
+		return 0;
+	}
+	if (!pX || !pY || !pZ) {
+		fs::setError(fs::DC_ERROR_INVALID_PARAMETER);
+		fs_log("DCX_GetXYZ -> 0 (NULL-Zeiger)");
+		return 0;
+	}
 	int x = 0, y = 0, z = 0;
 	bool ok = fs::getXYZ(&x, &y, &z);
 	if (ok) {
-		if (pX) *pX = x;
-		if (pY) *pY = y;
-		if (pZ) *pZ = z;
+		*pX = x;
+		*pY = y;
+		*pZ = z;
 	}
-	fs_log("DCX_GetXYZ -> %d (%d %d %d)", ok, x, y, z);
+	fs_log("DCX_GetXYZ -> %d (%d %d %d, Fehler 0x%X)", ok, x, y, z, fs::lastError());
 	return ok ? 1 : 0;
 }
 
@@ -73,18 +102,29 @@ DCX_API void __stdcall DCX_Shutdown(void)
 
 DCX_API uint32_t __stdcall DCX_GetDetailedError(uint8_t* systemError)
 {
+	uint8_t sys = 0;
+	uint32_t err = fs::lastError(&sys);
 	if (systemError)
-		*systemError = 0;
-	uint32_t err = fs::lastError();
-	fs_log("DCX_GetDetailedError -> %u", err);
+		*systemError = sys;
+	fs_log("DCX_GetDetailedError -> 0x%X (systemError %u)", err, sys);
 	return err;
 }
 
 DCX_API uint8_t __stdcall DCX_ReadAmbientLightLevel(uint16_t* pLux)
 {
+	if (!fs::isStarted()) {
+		fs::setError(fs::DC_ERROR_NOT_INITIALIZED);
+		fs_log("DCX_ReadAmbientLightLevel -> 0 (nicht gestartet)");
+		return 0;
+	}
+	if (!pLux) {
+		fs::setError(fs::DC_ERROR_INVALID_PARAMETER);
+		fs_log("DCX_ReadAmbientLightLevel -> 0 (NULL-Zeiger)");
+		return 0;
+	}
 	unsigned short lux = 0;
 	bool ok = DC_ReadAmbientLightLevel(&lux);
-	if (ok && pLux)
+	if (ok)
 		*pLux = lux;
 	fs_log("DCX_ReadAmbientLightLevel -> %d (lux=%u)", ok, lux);
 	return ok ? 1 : 0;

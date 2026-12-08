@@ -22,15 +22,21 @@ extern "C" {
 
 // Interne Logik, von DC_* und DCX_* gemeinsam genutzt (autocal14-Patch)
 namespace fs {
-	// Fehlercodes (eigene Werte, Datacolor-Codes sind bis auf WRONG_USBPID unbekannt)
+	// Fehlercodes von Datacolor (Konstanten DC_ERROR_* in Sensor_Library.dll, Klasse SpyderIF,
+	// Verwendung im Original dcxmtr.dll nachvollzogen)
 	const unsigned int ERR_OK = 0;
-	const unsigned int ERR_NOT_STARTED = 0x10001;   // Messung ohne laufendes spotread
-	const unsigned int ERR_START_FAILED = 0x10002;  // spotread nicht gestartet / keine Bereitmeldung
-	const unsigned int ERR_MEASURE_FAILED = 0x10003; // keine bzw. unlesbare Messung
+	const unsigned int DC_ERROR_NOT_INITIALIZED = 0x10001;     // Aufruf ohne erfolgreiches Startup
+	const unsigned int DC_ERROR_INVALID_PARAMETER = 0x10002;   // NULL-Zeiger
+	const unsigned int DC_ERROR_TRANSMISSION_ERROR = 0x10004;  // hier: spotread laesst sich nicht starten
+	const unsigned int DC_ERROR_SHORT_READ = 0x10005;          // hier: Ausgabe ohne lesbares XYZ
+	const unsigned int DC_ERROR_TIMEOUT = 0x10006;             // hier: keine Bereitmeldung von spotread
+	const unsigned int DC_WARNING_ALREADY_INITIALIZED = 0x20001; // zweites Startup (Original liefert dabei 1)
 
 	bool startup(unsigned short usbPid);
 	bool getXYZ(int* pX, int* pY, int* pZ);
+	bool isStarted();
+	void setError(unsigned int err, unsigned char systemError = 0);
 	void shutdown();
-	unsigned int lastError();
+	unsigned int lastError(unsigned char* systemError = nullptr);
 	void killChild();   // nur fuer DllMain: Kindprozess beenden, ohne Join
 }
