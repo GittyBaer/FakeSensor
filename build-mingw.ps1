@@ -1,4 +1,4 @@
-# Baut dcxmtr.dll (stdcall-Huelle fuer JVC Autocal 14) und die Testprogramme mit llvm-mingw.
+﻿# Baut dcxmtr.dll und dc24mtr.dll (stdcall-Huellen fuer JVC Autocal 14) und die Testprogramme mit llvm-mingw.
 #   .\build-mingw.ps1 [-LlvmMingw C:\Tools\llvm-mingw]
 # Ausgabe: build-mingw\
 param(
@@ -27,6 +27,11 @@ Invoke-Native $cxx ($common + @('-shared', '-DFS_NO_DC_EXPORT', '-o', "$out\dcxm
     "$src\dcxmtr.cpp", "$src\dccmtr.cpp", "$src\Process.cpp", "$src\fslog.cpp", "$src\dllmain.cpp",
     '-Wl,--kill-at'))
 
+Write-Host '== dc24mtr.dll (Spyder PRO, fuer Autocal 14 v2.0)'
+Invoke-Native $cxx ($common + @('-shared', '-DFS_NO_DC_EXPORT', '-DFS_DC24', '-o', "$out\dc24mtr.dll",
+    "$src\dcxmtr.cpp", "$src\dccmtr.cpp", "$src\Process.cpp", "$src\fslog.cpp", "$src\dllmain.cpp",
+    '-Wl,--kill-at'))
+
 Write-Host '== fake-spotread.exe'
 Invoke-Native $cxx ($common + @('-o', "$out\fake-spotread.exe", "$root\test\fake-spotread.cpp"))
 
@@ -37,16 +42,19 @@ Invoke-Native (Join-Path $bin 'i686-w64-mingw32-clang.exe') @('-O2', '-shared', 
 Write-Host '== AutocalSensorTest.exe'
 Invoke-Native $csc @('/nologo', '/platform:x86', '/optimize+', "/out:$out\AutocalSensorTest.exe", "$root\test\AutocalSensorTest.cs")
 
-Write-Host '== Exporte dcxmtr.dll'
-$exports = & $readobj --coff-exports "$out\dcxmtr.dll" | Select-String 'Name: ' | ForEach-Object { ($_ -split 'Name: ')[1].Trim() }
-$exports
-$expected = 'DCX_Authorize', 'DCX_GetDetailedError', 'DCX_GetXYZ', 'DCX_ReadAmbientLightLevel', 'DCX_Shutdown', 'DCX_Startup', 'DCX_UseCalibration'
-if (Compare-Object ($exports | Sort-Object) ($expected | Sort-Object)) { throw 'Exporte weichen ab' }
-
-Write-Host '== Importe dcxmtr.dll'
-$imports = & $readobj --coff-imports "$out\dcxmtr.dll" | Select-String 'Name: ' | ForEach-Object { ($_ -split 'Name: ')[1].Trim() } | Where-Object { $_ -match '\.dll$' }
-$imports
-$bad = $imports | Where-Object { $_ -notmatch '^(KERNEL32|USER32|ADVAPI32|api-ms-win-crt-.*)\.dll$' }
-if ($bad) { throw "Unerwartete DLL-Abhaengigkeiten: $($bad -join ', ')" }
+function Test-Dll([string]$Name, [string[]]$Expected) {
+    Write-Host "== Exporte $Name"
+    $exports = & $readobj --coff-exports "$out\$Name" | Select-String 'Name: ' | ForEach-Object { ($_ -split 'Name: ')[1].Trim() }
+    $exports
+    if (Compare-Object ($exports | Sort-Object) ($Expected | Sort-Object)) { throw "Exporte von $Name weichen ab" }
+    Write-Host "== Importe $Name"
+    $imports = & $readobj --coff-imports "$out\$Name" | Select-String 'Name: ' | ForEach-Object { ($_ -split 'Name: ')[1].Trim() } | Where-Object { $_ -match '\.dll$' }
+    $imports
+    $bad = $imports | Where-Object { $_ -notmatch '^(KERNEL32|USER32|ADVAPI32|api-ms-win-crt-.*)\.dll$' }
+    if ($bad) { throw "Unerwartete DLL-Abhaengigkeiten in ${Name}: $($bad -join ', ')" }
+}
+$fns = 'Authorize', 'GetDetailedError', 'GetXYZ', 'ReadAmbientLightLevel', 'Shutdown', 'Startup', 'UseCalibration'
+Test-Dll 'dcxmtr.dll' ($fns | ForEach-Object { "DCX_$_" })
+Test-Dll 'dc24mtr.dll' (($fns + 'HasHighBrightness') | ForEach-Object { "DC24_$_" })
 
 Write-Host 'OK'

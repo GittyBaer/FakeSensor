@@ -45,3 +45,22 @@ Ausgabe in `build-mingw\`: `dcxmtr.dll`, `fake-spotread.exe` (spotread-Platzhalt
 ```
 
 Teil 1 misst mit `stackprobe.dll`, wie viele Bytes jede Funktion vom Stack räumt (stdcall: 4 × Parameter-DWORDs). Teil 2 läuft wie Autocal über P/Invoke. Exitcode 0 = bestanden.
+
+## dc24mtr.dll (Spyder PRO), seit 2026-12-12
+
+Autocal 14 v2.0 zeigt nur noch "Spyder" an und probiert nacheinander SpyderX (`dcxmtr.dll`, PID 2560),
+SpyderX2 (`dcx2mtr.dll`, PID 2570) und Spyder PRO (`dc24mtr.dll`, PID 2571). Weiter geht es nur mit dem
+Spyder PRO; ein verbundener SpyderX endet mit "Can not detect the sensor". Fuer Autocal v2.0 wird deshalb
+`dc24mtr.dll` eingesetzt, `dcxmtr.dll` bleibt das Original von Datacolor/JVC.
+
+- Gleiche Quelle (`source/dcxmtr.cpp`), gebaut mit `-DFS_DC24`: Exporte `DC24_*` plus
+  `DC24_HasHighBrightness` (liefert 0, von Autocal nicht importiert), Herstellerdaten 12 Byte
+  (`SerialNumber` ByValTStr SizeConst=8, hier "FAKE024").
+- Beim Laden schreibt die DLL eine Zeile mit DLL-Pfad, EXE, PID und `LOCALAPPDATA` ins Log.
+  Logort: `%LOCALAPPDATA%\FakeSensor\debug.log`, sonst `%TEMP%\FakeSensor`, sonst `%PUBLIC%\FakeSensor`.
+- Hinweis: Programme in einem MSIX-Paket (z. B. die Claude-Desktop-App und ihre Kindprozesse) sehen
+  `%LOCALAPPDATA%` umgeleitet. Das Log, das Autocal schreibt, ist dort nicht sichtbar.
+- `test/AutocalSensorTest.exe <dll>` erkennt die Schnittstelle an den Exporten und bindet die Funktionen
+  per GetProcAddress aus genau dieser DLL.
+- Getestet am 2026-12-12: Platzhalter und EODIS3 bestanden; in Autocal 14 v2.0 erkannt, Dauermessung
+  ueber den EODIS3 ohne Fehler.

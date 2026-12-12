@@ -45,20 +45,38 @@ string fs_iniPath()
 	return fs_exeDir() + "autocal.ini";
 }
 
+// Logverzeichnis: %LOCALAPPDATA%\FakeSensor, sonst %TEMP%\FakeSensor, sonst C:\Users\Public\FakeSensor.
+// Ein Kandidat zaehlt nur, wenn sich die Datei dort auch oeffnen laesst.
 static string logPath()
 {
-	char base[MAX_PATH] = { 0 };
-	DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", base, sizeof(base));
-	string dir;
-	if (n > 0 && n < sizeof(base)) {
-		dir = string(base) + "\\FakeSensor";
+	const char* vars[] = { "LOCALAPPDATA", "TEMP", "PUBLIC" };
+	for (const char* var : vars) {
+		char base[MAX_PATH] = { 0 };
+		DWORD n = GetEnvironmentVariableA(var, base, sizeof(base));
+		if (n == 0 || n >= sizeof(base))
+			continue;
+		string dir = string(base) + "\\FakeSensor";
 		CreateDirectoryA(dir.c_str(), NULL);
-		dir += "\\";
+		string path = dir + "\\debug.log";
+		FILE* f = fopen(path.c_str(), "a");
+		if (f) {
+			fclose(f);
+			return path;
+		}
 	}
-	else {
-		dir = fs_moduleDir();
-	}
-	return dir + "debug.log";
+	return "C:\\Users\\Public\\FakeSensor-debug.log";
+}
+
+void fs_logAttach()
+{
+	char exe[MAX_PATH] = { 0 }, dll[MAX_PATH] = { 0 }, lad[MAX_PATH] = { 0 };
+	GetModuleFileNameA(NULL, exe, sizeof(exe));
+	HMODULE mod = NULL;
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		reinterpret_cast<LPCSTR>(&fs_logAttach), &mod))
+		GetModuleFileNameA(mod, dll, sizeof(dll));
+	DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", lad, sizeof(lad));
+	fs_log("geladen: dll=%s exe=%s pid=%lu LOCALAPPDATA=%s", dll, exe, GetCurrentProcessId(), n ? lad : "<fehlt>");
 }
 
 void fs_log(const char* format, ...)
